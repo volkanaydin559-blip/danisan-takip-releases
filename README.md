@@ -2,11 +2,11 @@
 
 Psikologlar için seans notu ve takvim paneli. Tek dosya: **Danisan-Takip.html**
 
-**İndirme bağlantısı:** https://github.com/volkanaydin559-blip/danisan-takip-releases/raw/main/Danisan-Takip.html
+**İndirme bağlantısı:** https://github.com/volkanaydin559-blip/danisan-takip-releases/releases/latest/download/Danisan-Takip.html
 
 ## iPad kurulumu
 1. App Store'dan **Documents by Readdle** uygulamasını indir (ücretsiz).
-2. Yukarıdaki bağlantıyı Safari'de aç. Dosya indirilir ve Dosyalar uygulamasına düşer.
+2. Yukarıdaki bağlantıya dokun. Dosya indirilir ve Dosyalar uygulamasına düşer. (Ekranda kod görünürse dosya açılmıştır, indirilmemiştir: geri dön, bağlantıya uzun bas, **İndirilen Dosyayı Yükle** seç.)
 3. Dosyayı **iCloud Drive** içinde `Danisan Takip` adlı bir klasöre taşı.
 4. Documents uygulamasında o klasörü aç, `Danisan-Takip.html`'e dokun. Panel açılır.
 
