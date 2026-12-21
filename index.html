@@ -171,6 +171,43 @@ textarea.note { width: 100%; min-height: 330px; border: 1px solid var(--line); b
 .modal label.chk { flex-direction: row; align-items: center; gap: 8px; min-height: 44px; }
 .modal label.chk input { width: 20px; height: 20px; }
 
+/* giriş, hesap, arşiv, ön görüşme */
+.lock { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; background: var(--nav); }
+.lockcard { background: var(--surface); border-radius: 16px; width: min(440px, 100%); padding: 24px; display: flex; flex-direction: column; gap: 12px; }
+.lockcard h1 { margin: 0; font-size: 24px; }
+.lockcard label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--ink-2); }
+.lockcard input[type=password], .lockcard input[type=text] { min-height: 46px; border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; font: inherit; background: var(--bg); color: var(--ink); }
+.lockcard label.chk { flex-direction: row; align-items: center; gap: 8px; min-height: 44px; }
+.lockcard label.chk input { width: 20px; height: 20px; }
+.keybox { font: 600 18px/1.4 ui-monospace, Menlo, monospace; letter-spacing: .04em; background: var(--accent-soft); color: var(--accent-deep); padding: 14px; border-radius: 10px; text-align: center; word-break: break-all; user-select: all; -webkit-user-select: all; }
+.stabs { display: inline-flex; gap: 4px; background: var(--surface-2); border-radius: 10px; padding: 4px; margin-top: 14px; }
+.stab { min-height: 40px; padding: 0 18px; border: 0; border-radius: 8px; background: transparent; font-weight: 600; color: var(--ink-2); cursor: pointer; }
+.stab[aria-pressed=true] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+.archbar { margin-top: 12px; background: var(--warn-soft); color: var(--warn); border-radius: 10px; padding: 10px 14px; }
+.hesapgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 18px; align-items: start; }
+.hesapgrid > div { display: flex; flex-direction: column; gap: 18px; }
+@media (max-width: 900px) { .hesapgrid { grid-template-columns: 1fr; } }
+.cardhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.lrow { display: flex; align-items: center; gap: 10px; justify-content: space-between; padding: 10px 0; border-top: 1px solid var(--line-soft); }
+.lrow:first-of-type { border-top: 0; }
+.lrow b { font-weight: 600; flex: 1 1 auto; }
+.prog { height: 8px; border-radius: 999px; background: var(--surface-2); margin: 10px 0 4px; overflow: hidden; }
+.prog i { display: block; height: 100%; background: var(--accent); }
+.appt.tur-on { background: #E8EEF9; border-left-color: #3C5FA8; color: #1E2F57; }
+.tbl { width: 100%; border-collapse: collapse; margin: 6px 0; }
+.tbl caption { text-align: left; font-weight: 600; padding: 6px 0; }
+.tbl td { padding: 6px 4px; border-top: 1px solid var(--line-soft); }
+.tbl .r { text-align: right; }
+.nav .row2 { margin: 2px 0; }
+.nav .btn.small { align-self: flex-start; }
+@media print {
+  #app > .nav, #app > .wrap, .noprint { display: none !important; }
+  .overlay { position: static; background: none; padding: 0; display: block; }
+  .modal { max-height: none; width: 100%; border-radius: 0; padding: 0; }
+}
+.modal input[type=search] { min-height: 44px; border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; font: inherit; background: var(--bg); color: var(--ink); width: 100%; margin-bottom: 6px; }
+.modal input[type=text][inputmode] { width: 100%; }
+
 </style>
 </head>
 <body>
@@ -557,12 +594,96 @@ textarea.note { width: 100%; min-height: 330px; border: 1px solid var(--line); b
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.DsmVault = api;
 })(typeof window !== "undefined" ? window : globalThis);
+
+;
+/*
+ * Cihazdaki kayıtların şifreli saklanması (veri anahtarı + iki kilit).
+ * Rastgele 256 bit bir veri anahtarı (DEK) kayıtları AES-256-GCM ile şifreler.
+ * DEK iki yerde sarılı durur: paroladan türetilen anahtarla ve kurtarma anahtarından türetilen anahtarla.
+ * Parola değişince yalnızca DEK yeniden sarılır, kayıtlar yeniden şifrelenmez.
+ * Hiçbir sunucu yoktur: parola ve kurtarma anahtarı ikisi de kaybolursa veri açılamaz.
+ */
+(function (root) {
+  "use strict";
+  var ITER_P = 310000, ITER_R = 120000;
+  var ALF = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; // 31 simge, 0/O/1/I/L yok
+  function cr() { return (root.crypto && root.crypto.subtle) ? root.crypto : require("node:crypto").webcrypto; }
+  function b64(buf) { var b = new Uint8Array(buf), s = ""; for (var i = 0; i < b.length; i++) s += String.fromCharCode(b[i]); return typeof btoa !== "undefined" ? btoa(s) : Buffer.from(s, "binary").toString("base64"); }
+  function unb64(str) { var s = typeof atob !== "undefined" ? atob(str) : Buffer.from(str, "base64").toString("binary"); var b = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) b[i] = s.charCodeAt(i); return b; }
+  async function kek(secret, salt, iter) {
+    var c = cr(), base = await c.subtle.importKey("raw", new TextEncoder().encode(secret), "PBKDF2", false, ["deriveKey"]);
+    return c.subtle.deriveKey({ name: "PBKDF2", salt: salt, iterations: iter, hash: "SHA-256" }, base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+  }
+  async function wrap(raw, secret, iter) {
+    var c = cr(), salt = c.getRandomValues(new Uint8Array(16)), iv = c.getRandomValues(new Uint8Array(12));
+    var k = await kek(secret, salt, iter), ct = await c.subtle.encrypt({ name: "AES-GCM", iv: iv }, k, raw);
+    return { salt: b64(salt), iter: iter, iv: b64(iv), ct: b64(ct) };
+  }
+  async function unwrap(w, secret) {
+    var k = await kek(secret, unb64(w.salt), w.iter);
+    var raw = await cr().subtle.decrypt({ name: "AES-GCM", iv: unb64(w.iv) }, k, unb64(w.ct));
+    return new Uint8Array(raw);
+  }
+  async function session(raw) {
+    var key = await cr().subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
+    return { raw: raw, key: key };
+  }
+  function normRec(s) { return String(s || "").toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/0/g, "O").replace(/1/g, "I"); }
+  function yeniAnahtar() {
+    var b = cr().getRandomValues(new Uint8Array(24)), s = "";
+    for (var i = 0; i < 24; i++) s += ALF[b[i] % ALF.length];
+    return s.match(/.{4}/g).join("-");
+  }
+  // normRec 0->O, 1->I yapar; alfabede 0/1 olmadığı için kurtarma metni de aynı biçimde sarılır
+  function recSecret(s) { return normRec(s); }
+  function checkPass(p) { if (!p || p.length < 8) throw new Error("Parola en az 8 karakter olmalı"); }
+
+  async function kur(pass) {
+    checkPass(pass);
+    var raw = cr().getRandomValues(new Uint8Array(32)), rec = yeniAnahtar();
+    var header = { v: 2, p: await wrap(raw, pass, ITER_P), r: await wrap(raw, recSecret(rec), ITER_R) };
+    return { header: header, recovery: rec, session: await session(raw) };
+  }
+  async function ac(header, pass) {
+    try { return await session(await unwrap(header.p, pass)); } catch (e) { throw new Error("Parola yanlış"); }
+  }
+  async function kurtar(header, recovery, yeniPass) {
+    checkPass(yeniPass);
+    var raw;
+    try { raw = await unwrap(header.r, recSecret(recovery)); } catch (e) { throw new Error("Kurtarma anahtarı yanlış"); }
+    var h = { v: 2, p: await wrap(raw, yeniPass, ITER_P), r: header.r };
+    return { header: h, session: await session(raw) };
+  }
+  async function sifreDegistir(header, sess, eskiPass, yeniPass) {
+    checkPass(yeniPass);
+    try { await unwrap(header.p, eskiPass); } catch (e) { throw new Error("Eski parola yanlış"); }
+    return { v: 2, p: await wrap(sess.raw, yeniPass, ITER_P), r: header.r };
+  }
+  async function anahtarYenile(header, sess) {
+    var rec = yeniAnahtar();
+    return { header: { v: 2, p: header.p, r: await wrap(sess.raw, recSecret(rec), ITER_R) }, recovery: rec };
+  }
+  async function sifrele(sess, obj) {
+    var c = cr(), iv = c.getRandomValues(new Uint8Array(12));
+    var ct = await c.subtle.encrypt({ name: "AES-GCM", iv: iv }, sess.key, new TextEncoder().encode(JSON.stringify(obj)));
+    return JSON.stringify({ v: 2, iv: b64(iv), ct: b64(ct) });
+  }
+  async function coz(sess, text) {
+    var p = JSON.parse(text);
+    var pt = await cr().subtle.decrypt({ name: "AES-GCM", iv: unb64(p.iv) }, sess.key, unb64(p.ct));
+    return JSON.parse(new TextDecoder().decode(pt));
+  }
+  var api = { kur: kur, ac: ac, kurtar: kurtar, sifreDegistir: sifreDegistir, anahtarYenile: anahtarYenile, sifrele: sifrele, coz: coz, normRec: normRec };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else root.DsmStore = api;
+})(typeof window !== "undefined" ? window : globalThis);
 </script>
 <script>/* Danışan takip paneli arayüzü. Mantık engine/ altındadır (matcher, suggest, vault). Örnek veriler uydurmadır. */
 (function () {
   "use strict";
-  var DB = window.__DB__, M = window.DsmMatcher, S = window.DsmSuggest, V = window.DsmVault;
-  var STORE_KEY = "danisan_takip_v1";
+  var DB = window.__DB__, M = window.DsmMatcher, S = window.DsmSuggest, V = window.DsmVault, ST = window.DsmStore;
+  var KEY_V1 = "danisan_takip_v1", KEY_H = "danisan_takip_v2_kasa", KEY_D = "danisan_takip_v2_veri";
+  var PREVIEW = !!(window.__DT_PREVIEW__ || (window.claude && window.claude.hot));
 
   // ---------- yardımcılar ----------
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
@@ -592,9 +713,18 @@ textarea.note { width: 100%; min-height: 330px; border: 1px solid var(--line); b
       var kanit = S.suggest(s.metin).map(function (x) { return { ref: x.ref, status: x.status, quote: x.quote, strength: "guclu", kaynak: "oneri" }; });
       (s.ekstra || []).forEach(function (e) { kanit.push({ ref: e[0], status: e[1], quote: e[2], strength: "guclu", kaynak: "elle" }); });
       return { n: i + 1, tarih: s.tarih, metin: s.metin, kanit: kanit };
-    }) };
+    }), arsiv: null };
   }
   function seed() {
+    var L = seedClients(), t = new Date();
+    function od(i, g, tutar, y) { return { id: "od" + i, tarih: iso(addDays(t, g)), tutar: tutar, yontem: y, not: "" }; }
+    function tk(i, g, tutar) { return { id: "tk" + i, tarih: iso(addDays(t, g)), tutar: tutar }; }
+    L[0].hesap = { tur: "seans", ucret: 1500, paketSeans: 0, paketTutar: 0, indirim: 0, gelmediUcretli: false, odemeler: [od(1, -40, 1500, "Nakit"), od(2, -33, 1500, "Havale/EFT")], taksitler: [] };
+    L[1].hesap = { tur: "paket", ucret: 0, paketSeans: 8, paketTutar: 10000, indirim: 0, gelmediUcretli: false, odemeler: [od(3, -20, 2500, "Kredi kartı")], taksitler: [tk(1, -20, 2500), tk(2, -5, 2500), tk(3, 10, 2500), tk(4, 25, 2500)] };
+    L[2].hesap = { tur: "seans", ucret: 1500, paketSeans: 0, paketTutar: 0, indirim: 0, gelmediUcretli: true, odemeler: [od(4, -14, 3000, "Nakit")], taksitler: [] };
+    return L;
+  }
+  function seedClients() {
     return [
       mk("K-0147", 34, "Uyku bozukluğu, isteksizlik", [
         { tarih: "2026-11-02", metin: "Danışan iki aydır kendini çok mutsuz hissettiğini söylüyor. Geceleri uyuyamıyor ve sabahları çok yorgun kalkıyor. İşe gidemiyor, iki haftadır raporlu. Hafta sonu annesini aramayı bile istemiyor.", ekstra: [["mdd.B", "met", "İşe gidemiyor, iki haftadır raporlu"]] },
@@ -612,14 +742,34 @@ textarea.note { width: 100%; min-height: 330px; border: 1px solid var(--line); b
   }
 
   // ---------- durum ----------
-  var state = { clients: null, randevular: [], gorunum: "danisan", hafta: null, secili: null, taslak: { metin: "", adaylar: [], sayac: 0, mesaj: "" }, ara: "", modal: null, gosterElenen: false };
+  var state = { clients: null, randevular: [], gorunum: "danisan", sekme: "seans", hafta: null, secili: null, taslak: { metin: "", adaylar: [], sayac: 0, mesaj: "" }, ara: "", modal: null, gosterElenen: false, arsivGoster: false, kilit: null, demo: false, kayitHata: false };
+  var sess = null, header = null, saveChain = Promise.resolve(), gosterAnahtar = "", lastAct = Date.now(), hiddenAt = 0, draftT = null;
+  var IDLE = 10 * 60 * 1000;
 
+  function snapshot() { return { clients: state.clients, randevular: state.randevular, secili: state.secili, demo: !!state.demo, taslak: state.taslak, taslakKid: state.secili }; }
   function persist() {
-    try { localStorage.setItem(STORE_KEY, JSON.stringify({ clients: state.clients, randevular: state.randevular, secili: state.secili })); } catch (e) { /* depolama yok */ }
+    if (PREVIEW || !sess) return saveChain;
+    var snap = JSON.parse(JSON.stringify(snapshot())), k = sess;
+    saveChain = saveChain.then(function () { return ST.sifrele(k, snap); }).then(function (t) { localStorage.setItem(KEY_D, t); state.kayitHata = false; })
+      .catch(function () { state.kayitHata = true; var el = $("kayithata"); if (el) el.hidden = false; });
+    return saveChain;
   }
-  function loadPersisted() {
-    try { var r = localStorage.getItem(STORE_KEY); if (r) { var p = JSON.parse(r); if (p && p.clients && p.clients.length) return p; } } catch (e) { /* yok */ }
-    return null;
+  function readHeader() { try { var t = localStorage.getItem(KEY_H); return t ? JSON.parse(t) : null; } catch (e) { return null; } }
+  function legacyData() { try { var r = localStorage.getItem(KEY_V1); if (r) { var p = JSON.parse(r); if (p && p.clients && p.clients.length) return p; } } catch (e) { /* yok */ } return null; }
+  function emptyTaslak() { return { metin: "", adaylar: [], sayac: 0, mesaj: "" }; }
+  function acikla(d) {
+    state.clients = d.clients || []; state.randevular = d.randevular || []; state.demo = !!d.demo;
+    state.secili = d.secili && state.clients.some(function (c) { return c.id === d.secili; }) ? d.secili : (state.clients[0] ? state.clients[0].id : null);
+    state.taslak = (d.taslak && d.taslakKid === state.secili) ? d.taslak : emptyTaslak();
+    state.kilit = null; state.modal = null; state.gorunum = "danisan"; state.sekme = "seans"; state.arsivGoster = false; lastAct = Date.now();
+    $("app").innerHTML = ""; paint();
+  }
+  async function kilitle() {
+    if (PREVIEW || !sess) return;
+    var ta = $("metin"); if (ta) state.taslak.metin = ta.value;
+    await persist();
+    sess = null; state.clients = null; state.randevular = []; state.secili = null; state.taslak = emptyTaslak(); state.modal = null; state.kilit = "giris"; gosterAnahtar = "";
+    $("app").innerHTML = ""; paint();
   }
 
   // ---------- takvim yardımcıları ----------
@@ -651,7 +801,16 @@ textarea.note { width: 100%; min-height: 330px; border: 1px solid var(--line); b
     var now = iso(new Date());
     return state.randevular.filter(function (x) { return x.clientId === kid && x.durum !== "iptal" && x.tarih >= now; }).sort(function (a, b) { return (a.tarih + a.saat) < (b.tarih + b.saat) ? -1 : 1; })[0];
   }
-  function client() { return state.clients.filter(function (c) { return c.id === state.secili; })[0] || state.clients[0]; }
+  function aktifler() { return state.clients.filter(function (c) { return !c.arsiv; }); }
+  function client() { var c = state.clients.filter(function (x) { return x.id === state.secili; })[0]; return c || aktifler()[0] || state.clients[0] || null; }
+  function apptTitle(x) { return x.tur === "on" && !x.clientId ? "Ön görüşme · " + ((x.on && x.on.ad) || "?") : x.clientId; }
+  function kodKey(s) { return lc(String(s || "")).replace(/[^a-z0-9ğüşıöç]/g, ""); }
+  function kodEsles(c, q) {
+    var qk = kodKey(q); if (!qk) return true;
+    if (kodKey(c.kod + " " + c.neden).indexOf(qk) >= 0) return true;
+    if (/^k?-?\d+$/i.test(q.trim())) { var d = q.replace(/\D/g, "").replace(/^0+/, "") || "0"; return String(parseInt(c.kod.replace(/\D/g, ""), 10) || 0).indexOf(d) >= 0; }
+    return false;
+  }
 
   function evidenceOf(c, withDraft) {
     var ev = [];
@@ -666,19 +825,23 @@ textarea.note { width: 100%; min-height: 330px; border: 1px solid var(--line); b
 
   // ---------- görünüm ----------
   function renderList() {
-    var q = lc(state.ara.trim());
-    var items = state.clients.filter(function (c) { return !q || lc(c.kod + " " + c.neden).indexOf(q) >= 0; }).map(function (c) {
+    var q = state.ara.trim(), arsivN = state.clients.filter(function (c) { return c.arsiv; }).length;
+    var items = state.clients.filter(function (c) { return (state.arsivGoster ? !!c.arsiv : !c.arsiv) && kodEsles(c, q); }).map(function (c) {
       var risk = M.riskAlerts(evidenceOf(c, false)).length > 0;
       var son = c.seanslar.length ? c.seanslar[c.seanslar.length - 1].tarih : "-";
-      return '<button class="citem" data-act="sec" data-id="' + esc(c.id) + '" aria-pressed="' + (c.id === state.secili) + '"><b>' + esc(c.kod) + (risk ? '<span class="riskdot" title="Risk uyarısı var"></span>' : "") + '</b><small>' + esc(cut(c.neden, 38)) + '</small><small>' + c.seanslar.length + " seans · son " + esc(son) + "</small></button>";
+      return '<button class="citem" data-act="sec" data-id="' + esc(c.id) + '" aria-pressed="' + (c.id === state.secili) + '"><b>' + esc(c.kod) + (risk ? '<span class="riskdot" title="Risk uyarısı var"></span>' : "") + '</b><small>' + esc(cut(c.neden, 38)) + '</small><small>' + c.seanslar.length + " seans · son " + esc(son) + (c.arsiv ? " · arşiv" : "") + "</small></button>";
     }).join("");
     var tabs = '<button class="navtab" data-act="gorunum" data-id="danisan" aria-pressed="' + (state.gorunum === "danisan") + '">Danışanlar</button><button class="navtab" data-act="gorunum" data-id="takvim" aria-pressed="' + (state.gorunum === "takvim") + '">Takvim</button>';
     if (state.gorunum === "takvim") return '<div class="brand">Seans Defteri</div>' + tabs + '<button class="btn primary" data-act="yeni-randevu" style="margin-top:8px">Yeni randevu</button><div class="nav-spacer"></div>' + navFoot();
-    return '<div class="brand">Seans Defteri</div>' + tabs + '<input id="ara" class="search" type="search" placeholder="Danışan ara" value="' + esc(state.ara) + '" aria-label="Danışan ara"><div class="clist" id="clist">' + (items || '<p class="muted" style="color:var(--nav-ink-2)">Eşleşen danışan yok.</p>') + '</div><button class="btn primary" data-act="yeni">Yeni danışan</button><div class="nav-spacer"></div>' + navFoot();
+    var arsivBtn = '<button class="btn small" data-act="arsiv-goster">' + (state.arsivGoster ? "‹ Aktif danışanlar" : "Arşiv (" + arsivN + ")") + "</button>";
+    return '<div class="brand">Seans Defteri</div>' + tabs + '<input id="ara" class="search" type="search" placeholder="Kod ile ara (ör. 147)" value="' + esc(state.ara) + '" aria-label="Danışan ara">' + arsivBtn + '<div class="clist" id="clist">' + (items || '<p class="muted" style="color:var(--nav-ink-2)">' + (state.arsivGoster ? "Arşivde danışan yok." : "Eşleşen danışan yok.") + "</p>") + '</div><button class="btn primary" data-act="yeni">Yeni danışan</button><div class="nav-spacer"></div>' + navFoot();
   }
   function navFoot() {
     return '<button class="btn" data-act="yedek-al">Şifreli yedek al</button><button class="btn" data-act="yedek-yukle">Yedekten yükle</button>' +
-      '<div class="privacy"><b>Gizlilik</b>Veri yalnızca bu cihazda durur. Analize giderken ad, telefon ve kurum maskelenir.<span class="badge">Örnek veri: gerçek danışan yok</span></div>';
+      (PREVIEW ? "" : '<div class="row2"><button class="btn" data-act="guvenlik">Güvenlik</button><button class="btn" data-act="kilitle">Kilitle</button></div>') +
+      (state.demo ? '<button class="btn" data-act="demo-sil">Örnek verileri sil</button>' : "") +
+      '<p id="kayithata" class="msg err" role="alert"' + (state.kayitHata ? "" : " hidden") + '>Kayıt yapılamadı. Depolama dolu olabilir. Hemen şifreli yedek al.</p>' +
+      '<div class="privacy"><b>Gizlilik</b>Kayıtlar bu cihazda parolayla şifreli durur. Boşta 10 dakika sonra kilitlenir.' + (state.demo ? '<span class="badge">Örnek veri: gerçek danışan yok</span>' : "") + "</div>";
   }
   function highlight(text, kanit) {
     var out = esc(text);
@@ -690,11 +853,17 @@ textarea.note { width: 100%; min-height: 330px; border: 1px solid var(--line); b
     });
     return out;
   }
+  function fact(a, b) { return '<div class="fact"><small>' + a + "</small><div>" + b + "</div></div>"; }
   function renderHead() {
-    var c = client(), ilk = c.seanslar.length ? c.seanslar[0].tarih : "-", son = c.seanslar.length ? c.seanslar[c.seanslar.length - 1].tarih : "-";
-    return '<header class="pagehead"><div><div class="crumb">Danışanlar / ' + esc(c.kod) + '</div><h1>' + esc(c.kod) + ' <span>· ' + esc(c.yas) + " yaş · Seans " + (c.seanslar.length + 1) + ' / devam ediyor</span></h1></div>' +
-      '<div class="row"><button class="btn primary" data-act="kaydet">Seansı kaydet</button></div></header>' +
-      '<div class="facts" style="margin-top:18px"><div class="fact"><small>Başvuru nedeni</small><div>' + esc(c.neden) + '</div></div><div class="fact"><small>İlk seans</small><div>' + esc(ilk) + '</div></div><div class="fact"><small>Son kayıtlı seans</small><div>' + esc(son) + '</div></div><div class="fact"><small>Bir sonraki randevu</small><div>' + (function () { var n = nextAppt(c.id); return n ? esc(fmtDay(n.tarih) + ", " + n.saat) : "Yok"; })() + "</div></div></div>";
+    var c = client();
+    if (!c) return '<header class="pagehead"><div><div class="crumb">Danışanlar</div><h1>Danışan yok</h1></div><div class="row"><button class="btn primary" data-act="yeni">Yeni danışan</button></div></header><div class="card" style="margin-top:18px"><p class="muted" style="margin:0">Henüz danışan dosyası yok. Yeni danışan ekle ya da önceki bir yedeği Yedekten yükle ile geri getir.</p></div>';
+    var ilk = c.seanslar.length ? c.seanslar[0].tarih : "-", son = c.seanslar.length ? c.seanslar[c.seanslar.length - 1].tarih : "-";
+    var tabs = '<div class="stabs"><button class="stab" data-act="sekme" data-id="seans" aria-pressed="' + (state.sekme === "seans") + '">Seans</button><button class="stab" data-act="sekme" data-id="hesap" aria-pressed="' + (state.sekme === "hesap") + '">Hesap</button></div>';
+    var btns = (state.sekme === "seans" ? '<button class="btn primary" data-act="kaydet">Seansı kaydet</button>' : '<button class="btn primary" data-act="odeme-al">Ödeme al</button>') +
+      (c.arsiv ? '<button class="btn" data-act="arsivden-cikar">Arşivden çıkar</button>' : '<button class="btn" data-act="arsivle">Arşivle</button>') + '<button class="btn danger" data-act="sil">Sil</button>';
+    return '<header class="pagehead"><div><div class="crumb">Danışanlar / ' + esc(c.kod) + '</div><h1>' + esc(c.kod) + ' <span>· ' + esc(c.yas) + " yaş · " + (c.arsiv ? "arşivde" : "Seans " + (c.seanslar.length + 1) + " / devam ediyor") + '</span></h1></div><div class="row">' + btns + "</div></header>" + tabs +
+      (c.arsiv ? '<div class="archbar"><b>Arşivde</b> · ' + esc(c.arsiv.tarih) + " · " + esc(c.arsiv.neden) + "</div>" : "") +
+      '<div class="facts" style="margin-top:14px">' + fact("Başvuru nedeni", esc(c.neden)) + fact("İlk seans", esc(ilk)) + fact("Son kayıtlı seans", esc(son)) + fact("Bir sonraki randevu", (function () { var n = nextAppt(c.id); return n ? esc(fmtDay(n.tarih) + ", " + n.saat) : "Yok"; })()) + "</div>";
   }
   function renderTl() {
     var c = client();
@@ -730,7 +899,7 @@ textarea.note { width: 100%; min-height: 330px; border: 1px solid var(--line); b
       var ap = state.randevular.filter(function (x) { return x.tarih === t; }).map(function (x) {
         var top = (toMin(x.saat) - ST0) / STEP * ROWH, h = Math.max(x.sure / STEP * ROWH - 2, 24);
         if (top < 0 || top > rows * ROWH) return "";
-        return '<button class="appt s-' + x.durum + '" style="top:' + top + "px;height:" + h + 'px" data-act="randevu" data-id="' + esc(x.id) + '"><b>' + esc(x.saat) + " " + esc(x.clientId) + "</b>" + (x.not ? "<span>" + esc(cut(x.not, 40)) + "</span>" : "") + (x.durum !== "planli" ? '<em>' + DURUM[x.durum] + "</em>" : "") + "</button>";
+        return '<button class="appt s-' + x.durum + (x.tur === "on" ? " tur-on" : "") + '" style="top:' + top + "px;height:" + h + 'px" data-act="randevu" data-id="' + esc(x.id) + '"><b>' + esc(x.saat) + " " + esc(apptTitle(x)) + "</b>" + (x.not ? "<span>" + esc(cut(x.not, 40)) + "</span>" : "") + (x.durum !== "planli" ? '<em>' + DURUM[x.durum] + "</em>" : "") + "</button>";
       }).join("");
       return '<div class="dcol' + (t === today ? " today" : "") + '"><div class="dhead"><b>' + GUN[(d.getDay() + 6) % 7] + "</b> " + d.getDate() + " " + AY[d.getMonth()] + '</div><div class="dbody" style="height:' + (rows * ROWH) + 'px">' + slots + ap + "</div></div>";
     }).join("");
@@ -769,11 +938,99 @@ textarea.note { width: 100%; min-height: 330px; border: 1px solid var(--line); b
       '<p class="muted">Bu panel karar desteğidir. Tanıyı psikolog koyar. Ölçütler DSM-5 Tanı Ölçütleri Başvuru Elkitabı\'ndan çıkarılmıştır ve henüz bir klinisyen tarafından doğrulanmamıştır.</p>' +
       '<label class="muted"><input type="checkbox" id="elenen"' + (state.gosterElenen ? " checked" : "") + '> Elenen tanıları da göster</label>';
   }
+  // ---------- hesap (ödeme planı) ----------
+  function tl(n) { n = Math.round((+n || 0) * 100) / 100; return "₺" + n.toLocaleString("tr-TR", { maximumFractionDigits: 2 }); }
+  function tutarOku(t) {
+    t = String(t == null ? "" : t).replace(/[^\d.,]/g, ""); if (!t) return NaN;
+    if (t.indexOf(",") >= 0) t = t.replace(/\./g, "").replace(",", "."); else if (/^\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, "");
+    return parseFloat(t);
+  }
+  function hesapOf(c) { if (!c.hesap) c.hesap = { tur: "seans", ucret: 0, paketSeans: 0, paketTutar: 0, indirim: 0, gelmediUcretli: false, odemeler: [], taksitler: [] }; return c.hesap; }
+  function hesapOzet(c) {
+    var h = hesapOf(c), bugun = iso(new Date());
+    var ap = state.randevular.filter(function (x) { return x.clientId === c.id; });
+    var gelmedi = ap.filter(function (x) { return x.durum === "gelmedi"; }).length, kullanilan = c.seanslar.length;
+    var ucretli = kullanilan + (h.gelmediUcretli ? gelmedi : 0);
+    var toplam = Math.max(0, (h.tur === "paket" ? (+h.paketTutar || 0) : (+h.ucret || 0) * ucretli) - (+h.indirim || 0));
+    var odenen = h.odemeler.reduce(function (a, o) { return a + (+o.tutar || 0); }, 0), kalan = Math.round((toplam - odenen) * 100) / 100, kal = odenen;
+    var tak = h.taksitler.slice().sort(function (a, b) { return a.tarih < b.tarih ? -1 : 1; }).map(function (t) {
+      var o = Math.min(t.tutar, Math.max(0, kal)); kal -= o;
+      return { id: t.id, tarih: t.tarih, tutar: t.tutar, odenen: o, durum: o >= t.tutar - 0.005 ? "tamam" : (t.tarih < bugun ? "gecikti" : (o > 0 ? "kismi" : "bekliyor")) };
+    });
+    var gecikmis = tak.filter(function (t) { return t.durum === "gecikti"; }).reduce(function (a, t) { return a + (t.tutar - t.odenen); }, 0);
+    return { h: h, toplam: toplam, odenen: odenen, kalan: kalan, tak: tak, sonraki: tak.filter(function (t) { return t.durum !== "tamam"; })[0] || null, gecikmis: gecikmis, kullanilan: kullanilan, ucretli: ucretli, gelmedi: gelmedi };
+  }
+  var TAKSIT_DURUM = { tamam: ["Ödendi", "met"], gecikti: ["Gecikmiş", "weak"], kismi: ["Kısmi", ""], bekliyor: ["Bekliyor", ""] };
+  function renderHesap(c) {
+    var o = hesapOzet(c), h = o.h;
+    var plan = !(+h.ucret || +h.paketTutar) ? "Henüz plan girilmedi" : (h.tur === "paket" ? "Paket · " + (h.paketSeans || "?") + " seans · " + tl(h.paketTutar) : "Seans başı · " + tl(h.ucret));
+    var durum = o.kalan > 0.005 ? (o.gecikmis > 0 ? '<span class="chip weak">Gecikmiş ' + tl(o.gecikmis) + "</span>" : '<span class="chip">Borç var</span>') : (o.kalan < -0.005 ? '<span class="chip met">Avans ' + tl(-o.kalan) + "</span>" : '<span class="chip met">Borcu yok</span>');
+    var prog = h.tur === "paket" && +h.paketSeans ? '<div class="prog" title="Paket kullanımı"><i style="width:' + Math.min(100, Math.round(o.kullanilan / h.paketSeans * 100)) + '%"></i></div><div class="muted">' + o.kullanilan + " / " + h.paketSeans + " seans kullanıldı" + (o.kullanilan > h.paketSeans ? " (paket aşıldı)" : "") + "</div>" : "";
+    var tiles = '<div class="facts">' + fact("Toplam", tl(o.toplam)) + fact("Ödenen", tl(o.odenen)) + fact("Kalan", o.kalan > 0 ? tl(o.kalan) : "₺0") + fact("Sonraki ödeme", o.sonraki ? esc(fmtDay(o.sonraki.tarih) + " · " + tl(o.sonraki.tutar - o.sonraki.odenen)) : "Yok") + "</div>";
+    var cPlan = '<div class="card"><div class="cardhead"><h2>Ücret planı</h2>' + durum + "</div><div style='font-weight:600'>" + esc(plan) + (+h.indirim ? " · indirim " + esc(tl(h.indirim)) : "") + "</div>" + prog + '<div class="row" style="margin-top:12px"><button class="btn small" data-act="hesap-plan">Planı düzenle</button><button class="btn small" data-act="dokum">Hesap dökümü</button></div></div>';
+    var tak = o.tak.length ? o.tak.map(function (t) { var d = TAKSIT_DURUM[t.durum]; return '<div class="lrow"><b>' + esc(fmtDay(t.tarih)) + '</b><span>' + esc(tl(t.tutar)) + (t.durum === "kismi" ? " <small class='muted'>(" + esc(tl(t.odenen)) + " ödendi)</small>" : "") + '</span><span class="chip ' + d[1] + '">' + d[0] + "</span></div>"; }).join("") : '<p class="muted" style="margin:0 0 8px">Taksit planı yok.</p>';
+    var cTak = '<div class="card"><div class="cardhead"><h2>Taksit planı</h2></div>' + tak + '<div class="row" style="margin-top:12px"><button class="btn small" data-act="taksit-modal">' + (o.tak.length ? "Yeniden oluştur" : "Taksit planı oluştur") + "</button>" + (o.tak.length ? '<button class="btn small danger" data-act="taksit-sil">' + (state.silTaksit ? "Silmek için tekrar bas" : "Planı sil") + "</button>" : "") + "</div></div>";
+    var ode = h.odemeler.slice().sort(function (a, b) { return a.tarih < b.tarih ? 1 : -1; }).map(function (x) {
+      return '<div class="lrow"><b>' + esc(fmtDay(x.tarih)) + "</b><span>" + esc(tl(x.tutar)) + " <small class='muted'>" + esc(x.yontem || "") + (x.not ? " · " + esc(cut(x.not, 30)) : "") + '</small></span><button class="btn small danger" data-act="odeme-sil" data-id="' + esc(x.id) + '">' + (state.silOdeme === x.id ? "Tekrar bas" : "Sil") + "</button></div>";
+    }).join("") || '<p class="muted" style="margin:0">Henüz ödeme yok.</p>';
+    var cOde = '<div class="card"><div class="cardhead"><h2>Ödemeler</h2><button class="btn small primary" data-act="odeme-al">Ödeme al</button></div>' + ode + "</div>";
+    var bugun = iso(new Date()), ucr = h.tur === "paket" ? "Pakete dahil" : tl(h.ucret);
+    var rows = c.seanslar.slice().reverse().map(function (x) { return '<div class="lrow"><b>Seans ' + x.n + " · " + esc(x.tarih) + "</b><span>" + esc(ucr) + '</span><span class="chip met">Yapıldı</span></div>'; }).join("");
+    var gelecek = state.randevular.filter(function (x) { return x.clientId === c.id && x.durum === "planli" && x.tarih >= bugun; }).sort(function (a, b) { return (a.tarih + a.saat) < (b.tarih + b.saat) ? -1 : 1; }).map(function (x) { return '<div class="lrow"><b>' + esc(fmtDay(x.tarih) + " · " + x.saat) + "</b><span>" + esc(ucr) + '</span><span class="chip">Planlandı</span></div>'; }).join("");
+    var gelmediR = state.randevular.filter(function (x) { return x.clientId === c.id && x.durum === "gelmedi"; }).map(function (x) { return '<div class="lrow"><b>' + esc(fmtDay(x.tarih) + " · " + x.saat) + "</b><span>" + (h.gelmediUcretli ? esc(tl(h.ucret)) : "Ücretsiz") + '</span><span class="chip weak">Gelmedi</span></div>'; }).join("");
+    var cSeans = '<div class="card"><div class="cardhead"><h2>Seanslar</h2></div>' + (gelecek + gelmediR + rows || '<p class="muted" style="margin:0">Seans yok.</p>') + "</div>";
+    return tiles + '<div class="hesapgrid"><div>' + cPlan + cTak + "</div><div>" + cOde + cSeans + "</div></div>";
+  }
+  function dokumMetin(c) {
+    var o = hesapOzet(c), h = o.h, t = [];
+    t.push("HESAP DÖKÜMÜ · " + c.kod, "Tarih: " + iso(new Date()), "Plan: " + (h.tur === "paket" ? "Paket " + (h.paketSeans || "?") + " seans, " + tl(h.paketTutar) : "Seans başı " + tl(h.ucret)) + (+h.indirim ? ", indirim " + tl(h.indirim) : ""), "");
+    t.push("Seanslar:"); c.seanslar.forEach(function (x) { t.push("  Seans " + x.n + "  " + x.tarih + "  " + (h.tur === "paket" ? "pakete dahil" : tl(h.ucret))); });
+    t.push("", "Ödemeler:"); h.odemeler.slice().sort(function (a, b) { return a.tarih < b.tarih ? -1 : 1; }).forEach(function (x) { t.push("  " + x.tarih + "  " + tl(x.tutar) + "  " + (x.yontem || "")); });
+    t.push("", "Toplam: " + tl(o.toplam), "Ödenen: " + tl(o.odenen), (o.kalan >= 0 ? "Kalan: " : "Avans: ") + tl(Math.abs(o.kalan)));
+    return t.join("\n");
+  }
+  function dokumHtml(c) {
+    var o = hesapOzet(c), h = o.h;
+    var sr = c.seanslar.map(function (x) { return "<tr><td>Seans " + x.n + "</td><td>" + esc(x.tarih) + "</td><td class='r'>" + (h.tur === "paket" ? "Pakete dahil" : esc(tl(h.ucret))) + "</td></tr>"; }).join("");
+    var od = h.odemeler.slice().sort(function (a, b) { return a.tarih < b.tarih ? -1 : 1; }).map(function (x) { return "<tr><td>" + esc(x.tarih) + "</td><td>" + esc(x.yontem || "") + "</td><td class='r'>" + esc(tl(x.tutar)) + "</td></tr>"; }).join("");
+    return "<h2>Hesap dökümü · " + esc(c.kod) + "</h2><p class='muted'>" + esc(iso(new Date())) + " · " + esc(h.tur === "paket" ? "Paket " + (h.paketSeans || "?") + " seans, " + tl(h.paketTutar) : "Seans başı " + tl(h.ucret)) + "</p>" +
+      "<table class='tbl'><caption>Seanslar</caption>" + (sr || "<tr><td>Seans yok</td></tr>") + "</table><table class='tbl'><caption>Ödemeler</caption>" + (od || "<tr><td>Ödeme yok</td></tr>") + "</table>" +
+      "<table class='tbl tot'><tr><td>Toplam</td><td class='r'>" + esc(tl(o.toplam)) + "</td></tr><tr><td>Ödenen</td><td class='r'>" + esc(tl(o.odenen)) + "</td></tr><tr><td><b>" + (o.kalan >= 0 ? "Kalan" : "Avans") + "</b></td><td class='r'><b>" + esc(tl(Math.abs(o.kalan))) + "</b></td></tr></table>" +
+      "<div class='row noprint'><button class='btn primary' data-act='dokum-yazdir'>Yazdır / PDF</button><button class='btn' data-act='dokum-kopyala'>Metni kopyala</button><button class='btn' data-act='kapat'>Kapat</button></div>";
+  }
+  function kidOptions(sel, q) {
+    var list = state.clients.filter(function (c) { return (!c.arsiv || c.id === sel) && (c.id === sel || !q || kodEsles(c, q)); });
+    return '<option value="__on"' + (sel === "__on" ? " selected" : "") + ">Ön görüşme (kayıtlı olmayan kişi)</option>" + list.map(function (c) { return '<option value="' + esc(c.id) + '"' + (c.id === sel ? " selected" : "") + ">" + esc(c.kod + " · " + cut(c.neden, 30) + (c.arsiv ? " (arşiv)" : "")) + "</option>"; }).join("");
+  }
+
+  // ---------- kilit ekranları ----------
+  function keyBox(rec) {
+    return '<div class="keybox" id="keybox">' + esc(rec) + '</div><div class="row"><button class="btn" data-act="anahtar-kopyala">Kopyala</button><button class="btn" data-act="anahtar-mail">E-postayla gönder</button>' + (navigator.share ? '<button class="btn" data-act="anahtar-paylas">Paylaş</button>' : "") + "</div>";
+  }
+  function renderLock() {
+    var k = state.kilit, b = "";
+    if (k === "kurulum") {
+      var leg = legacyData();
+      b = "<h1>Seans Defteri</h1><p class='muted'>İlk kurulum. Kayıtlar bu iPad'de seçeceğin parolayla şifrelenir.</p>" + (leg ? "<p class='msg'>Bu cihazdaki mevcut kayıtlar da bu parolayla şifrelenir.</p>" : "") +
+        '<label>Parola (en az 8 karakter)<input id="k-p1" type="password" autocomplete="new-password"></label><label>Parola tekrar<input id="k-p2" type="password" autocomplete="new-password"></label>' +
+        (leg ? "" : '<label class="chk"><input id="k-demo" type="checkbox"> Örnek (uydurma) danışanlarla başla</label>') + '<button class="btn primary" data-act="kur-yap">Kur ve devam et</button><p class="muted">Parolayı unutursan açılışta kurtarma anahtarı gerekir. Anahtar bir sonraki adımda verilir.</p>';
+    } else if (k === "giris") {
+      b = "<h1>Seans Defteri</h1><p class='muted'>Kayıtlar kilitli. Parolanı gir.</p>" + '<label>Parola<input id="k-p" type="password" autocomplete="current-password"></label><button class="btn primary" data-act="giris-yap">Aç</button><button class="btn" data-act="kurtar-ekran">Şifremi unuttum</button>';
+    } else if (k === "kurtar") {
+      b = "<h1>Şifreni sıfırla</h1><p class='muted'>Kurulumda verilen 24 karakterlik kurtarma anahtarını gir, sonra yeni bir parola belirle.</p>" +
+        '<label>Kurtarma anahtarı<input id="k-rec" type="text" autocomplete="off" autocapitalize="characters" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"></label><label>Yeni parola (en az 8 karakter)<input id="k-p1" type="password" autocomplete="new-password"></label><label>Yeni parola tekrar<input id="k-p2" type="password" autocomplete="new-password"></label><button class="btn primary" data-act="kurtar-yap">Sıfırla ve aç</button><button class="btn" data-act="giris-ekran">Geri</button>';
+    } else if (k === "anahtar") {
+      b = "<h1>Kurtarma anahtarın</h1><p class='muted'>Parolayı unutursan kayıtları yalnızca bu anahtar kurtarır. Kaybedersen kayıtlar bir daha açılamaz. E-postana gönder ya da iCloud Parolalar'a kaydet, başkasına verme.</p>" + keyBox(gosterAnahtar) +
+        '<label class="chk"><input id="k-onay" type="checkbox"> Anahtarı güvenli bir yere kaydettim</label><button class="btn primary" data-act="anahtar-devam">Devam</button>';
+    }
+    return '<div class="lock"><div class="lockcard">' + b + "</div></div>";
+  }
+
   function renderModal() {
     var m = state.modal; if (!m) return "";
     var body = "";
     if (m.tur === "yeni") {
-      body = '<h2>Yeni danışan</h2><label>Kod<input id="m-kod" type="text" value="' + esc(m.kod) + '"></label><label>Yaş<input id="m-yas" type="text" inputmode="numeric" value=""></label><label>Başvuru nedeni (kısa)<input id="m-neden" type="text" value=""></label>' +
+      body = '<h2>Yeni danışan</h2><label>Kod<input id="m-kod" type="text" value="' + esc(m.kod) + '"></label><label>Yaş<input id="m-yas" type="text" inputmode="numeric" value=""></label><label>Başvuru nedeni (kısa)<input id="m-neden" type="text" value=""></label><label>Seans ücreti (₺, isteğe bağlı)<input id="m-ucret" type="text" inputmode="decimal" value=""></label>' +
         '<p class="msg">Gerçek ad yerine kod kullan. Kod ile adı eşleştiren listeyi bu panelin dışında sakla.</p><div class="row"><button class="btn primary" data-act="yeni-ekle">Ekle</button><button class="btn" data-act="kapat">Vazgeç</button></div>';
     } else if (m.tur === "sec") {
       var q = lc(m.q || "");
@@ -783,14 +1040,44 @@ textarea.note { width: 100%; min-height: 330px; border: 1px solid var(--line); b
       Object.keys(RISKLBL).filter(function (k) { return !q || lc(RISKLBL[k]).indexOf(q) >= 0 || "risk".indexOf(q) >= 0; }).forEach(function (k) { rows = '<button class="pickrow" data-act="sec-ref" data-ref="' + k + '"><b>Risk</b> <small>' + RISKLBL[k] + "</small></button>" + rows; });
       body = "<h2>Hangi ölçüte bağlansın?</h2><q>" + esc(cut(m.quote, 160)) + '</q><input id="m-ara" type="search" placeholder="Bozukluk ya da belirti ara (ör. uyku, panik, OKB)" value="' + esc(m.q || "") + '"><div class="pick" id="pick">' + (rows || '<p class="muted">Sonuç yok.</p>') + '</div><div class="row"><button class="btn" data-act="kapat">Vazgeç</button></div>';
     } else if (m.tur === "randevu") {
-      var r = m.r, opts = state.clients.map(function (c) { return '<option value="' + esc(c.id) + '"' + (c.id === r.clientId ? " selected" : "") + ">" + esc(c.kod + " · " + cut(c.neden, 30)) + "</option>"; }).join("");
+      var r = m.r, selId = (r.tur === "on" && !r.clientId) ? "__on" : r.clientId;
       var sure = [30, 45, 50, 60, 90].map(function (n) { return '<option value="' + n + '"' + (n === r.sure ? " selected" : "") + ">" + n + " dk</option>"; }).join("");
       var dur = Object.keys(DURUM).map(function (k) { return '<option value="' + k + '"' + (k === r.durum ? " selected" : "") + ">" + DURUM[k] + "</option>"; }).join("");
-      body = "<h2>" + (m.yeni ? "Yeni randevu" : "Randevuyu düzenle") + '</h2><label>Danışan<select id="r-kid">' + opts + '</select></label><div class="row2"><label>Gün<input id="r-tarih" type="date" value="' + esc(r.tarih) + '"></label><label>Saat<input id="r-saat" type="time" step="300" value="' + esc(r.saat) + '"></label></div><div class="row2"><label>Süre<select id="r-sure">' + sure + '</select></label><label>Durum<select id="r-durum">' + dur + '</select></label></div><label>Not (ad yazma, kısa tut)<input id="r-not" type="text" value="' + esc(r.not) + '"></label>' +
+      var on = r.on || {}, onAlan = selId === "__on" ?
+        '<label>Ad soyad<input id="r-on-ad" type="text" value="' + esc(on.ad || "") + '"></label><div class="row2"><label>Telefon<input id="r-on-tel" type="text" inputmode="tel" value="' + esc(on.tel || "") + '"></label><label>Başvuru nedeni<input id="r-on-neden" type="text" value="' + esc(on.neden || "") + '"></label></div><p class="msg">Ön görüşme bilgileri bu cihazda şifreli durur. Danışan dosyası açılınca kod kullanılır.</p>' : "";
+      body = "<h2>" + (m.yeni ? "Yeni randevu" : "Randevuyu düzenle") + '</h2><label>Danışan<input id="r-ara" type="search" placeholder="Kod ile ara (ör. 147)"><select id="r-kid">' + kidOptions(selId, "") + "</select></label>" + onAlan + '<div class="row2"><label>Gün<input id="r-tarih" type="date" value="' + esc(r.tarih) + '"></label><label>Saat<input id="r-saat" type="time" step="300" value="' + esc(r.saat) + '"></label></div><div class="row2"><label>Süre<select id="r-sure">' + sure + '</select></label><label>Durum<select id="r-durum">' + dur + '</select></label></div><label>Not (ad yazma, kısa tut)<input id="r-not" type="text" value="' + esc(r.not) + '"></label>' +
         (m.yeni ? '<label>Tekrar<select id="r-tekrar">' + [[1, "Tekrarlama"], [4, "Her hafta, 4 hafta"], [8, "Her hafta, 8 hafta"], [12, "Her hafta, 12 hafta"], [24, "Her hafta, 24 hafta"]].map(function (x) { return '<option value="' + x[0] + '">' + x[1] + "</option>"; }).join("") + "</select></label>" :
           (r.seri ? '<label class="chk"><input id="r-seri" type="checkbox"> Bu ve sonraki tekrarlara da uygula (gün farkı korunur)</label>' : "")) +
         '<div class="row"><button class="btn primary" data-act="randevu-kaydet">' + (m.cakisma ? "Yine de kaydet" : "Kaydet") + "</button>" + (m.cakisma && m.yeni ? '<button class="btn" data-act="randevu-atla">Çakışanları atla</button>' : "") +
+        (!m.yeni && r.tur === "on" && !r.clientId ? '<button class="btn" data-act="on-donustur">Danışan dosyası aç</button>' : "") +
         (m.yeni ? "" : '<button class="btn danger" data-act="randevu-sil" data-id="bir">' + (m.silOnay === "bir" ? "Silmek için tekrar bas" : "Sil") + "</button>" + (r.seri ? '<button class="btn danger" data-act="randevu-sil" data-id="seri">' + (m.silOnay === "seri" ? "Tekrar bas: bu ve sonrası silinsin" : "Bu ve sonrasını sil") + "</button>" : "")) + '<button class="btn" data-act="kapat">Vazgeç</button></div>';
+    } else if (m.tur === "arsivle") {
+      var c0 = client(), gel = state.randevular.filter(function (x) { return x.clientId === c0.id && x.durum === "planli" && x.tarih >= iso(new Date()); }).length;
+      body = "<h2>" + esc(c0.kod) + " dosyasını arşivle</h2><p class='muted'>Arşivdeki dosya aktif listeden kalkar, notları ve hesabı silinmez. İstediğin zaman arşivden çıkarırsın.</p><label>Neden<select id='a-neden'>" + ["Süreç tamamlandı", "Danışan görüşmeyi bıraktı", "Başka birine yönlendirildi", "Diğer"].map(function (x) { return "<option>" + x + "</option>"; }).join("") + "</select></label>" +
+        (gel ? '<label class="chk"><input id="a-iptal" type="checkbox" checked> Gelecekteki ' + gel + " planlı randevuyu iptal et</label>" : "") + '<div class="row"><button class="btn primary" data-act="arsivle-yap">Arşivle</button><button class="btn" data-act="kapat">Vazgeç</button></div>';
+    } else if (m.tur === "sil") {
+      var c1 = client(), nr = state.randevular.filter(function (x) { return x.clientId === c1.id; }).length;
+      body = "<h2>" + esc(c1.kod) + " dosyasını kalıcı sil</h2><p class='msg err'>" + c1.seanslar.length + " seans notu, " + nr + " randevu ve hesap kayıtları silinir. Geri alınamaz. Süreç bittiyse silmek yerine arşivle. Silmeden önce şifreli yedek al.</p><label>Onay için dosya kodunu yaz (" + esc(c1.kod) + ')<input id="s-kod" type="text" autocomplete="off"></label><div class="row"><button class="btn danger" data-act="sil-yap">Kalıcı sil</button><button class="btn primary" data-act="kapat">Vazgeç</button></div>';
+    } else if (m.tur === "demo-sil") {
+      body = "<h2>Örnek verileri sil</h2><p class='muted'>Uydurma örnek danışanlar ve randevuları silinir. Sonra gerçek danışan eklemeye başlayabilirsin.</p><div class='row'><button class='btn danger' data-act='demo-sil-yap'>Sil</button><button class='btn primary' data-act='kapat'>Vazgeç</button></div>";
+    } else if (m.tur === "guvenlik") {
+      body = "<h2>Güvenlik</h2><p class='muted'>Kayıtlar bu iPad'de parolayla AES-256 ile şifreli. Uygulama boşta 10 dakika sonra kendiliğinden kilitlenir. Yazdığın seans notu taslağı kilitlenirken şifreli saklanır.</p><div class='row'><button class='btn' data-act='sifre-modal'>Şifreyi değiştir</button><button class='btn' data-act='anahtar-yeni'>Yeni kurtarma anahtarı</button></div><div class='row'><button class='btn primary' data-act='kilitle'>Şimdi kilitle</button><button class='btn' data-act='kapat'>Kapat</button></div>";
+    } else if (m.tur === "sifre") {
+      body = '<h2>Şifreyi değiştir</h2><label>Eski parola<input id="s-eski" type="password" autocomplete="current-password"></label><label>Yeni parola (en az 8 karakter)<input id="s-yeni" type="password" autocomplete="new-password"></label><label>Yeni parola tekrar<input id="s-yeni2" type="password" autocomplete="new-password"></label><div class="row"><button class="btn primary" data-act="sifre-kaydet">Değiştir</button><button class="btn" data-act="kapat">Vazgeç</button></div>';
+    } else if (m.tur === "anahtar-yeni") {
+      body = "<h2>Yeni kurtarma anahtarı</h2>" + (m.rec ? "<p class='muted'>Eski anahtar artık geçersiz. Yenisini kaydet.</p>" + keyBox(m.rec) + '<div class="row"><button class="btn" data-act="kapat">Kaydettim, kapat</button></div>' : "<p class='muted'>Yeni anahtar üretince eskisi geçersiz olur. Yenisini e-postana gönderip ya da iCloud Parolalar'a kaydetmen gerekir.</p><div class='row'><button class='btn primary' data-act='anahtar-uret'>Yeni anahtar üret</button><button class='btn' data-act='kapat'>Vazgeç</button></div>");
+    } else if (m.tur === "hesap-plan") {
+      var hh = hesapOf(client());
+      body = '<h2>Ücret planı</h2><label>Plan türü<select id="h-tur"><option value="seans"' + (hh.tur === "seans" ? " selected" : "") + '>Seans başı</option><option value="paket"' + (hh.tur === "paket" ? " selected" : "") + ">Paket</option></select></label>" +
+        '<div id="g-seans"' + (hh.tur === "paket" ? " hidden" : "") + '><label>Seans ücreti (₺)<input id="h-ucret" type="text" inputmode="decimal" value="' + esc(hh.ucret || "") + '"></label><label class="chk"><input id="h-gelmedi" type="checkbox"' + (hh.gelmediUcretli ? " checked" : "") + '> "Gelmedi" seansı da ücretlendirilsin</label></div>' +
+        '<div id="g-paket"' + (hh.tur === "paket" ? "" : " hidden") + '><div class="row2"><label>Paket seans sayısı<input id="h-pseans" type="text" inputmode="numeric" value="' + esc(hh.paketSeans || "") + '"></label><label>Paket tutarı (₺)<input id="h-ptutar" type="text" inputmode="decimal" value="' + esc(hh.paketTutar || "") + '"></label></div></div>' +
+        '<label>İndirim (₺, isteğe bağlı)<input id="h-indirim" type="text" inputmode="decimal" value="' + esc(hh.indirim || "") + '"></label><p class="muted">Seans başı planda ücretlendirilen seans sayısı, kaydedilmiş seans notlarının sayısıdır.</p><div class="row"><button class="btn primary" data-act="hesap-plan-kaydet">Kaydet</button><button class="btn" data-act="kapat">Vazgeç</button></div>';
+    } else if (m.tur === "odeme") {
+      body = '<h2>Ödeme al</h2><div class="row2"><label>Tutar (₺)<input id="o-tutar" type="text" inputmode="decimal" value="' + esc(m.tutar || "") + '"></label><label>Tarih<input id="o-tarih" type="date" value="' + esc(iso(new Date())) + '"></label></div><label>Yöntem<select id="o-yontem"><option>Nakit</option><option>Havale/EFT</option><option>Kredi kartı</option></select></label><label>Not (isteğe bağlı)<input id="o-not" type="text"></label><div class="row"><button class="btn primary" data-act="odeme-kaydet">Kaydet</button><button class="btn" data-act="kapat">Vazgeç</button></div>';
+    } else if (m.tur === "taksit") {
+      body = '<h2>Taksit planı oluştur</h2><label>Toplam tutar (₺)<input id="t-toplam" type="text" inputmode="decimal" value="' + esc(m.toplam || "") + '"></label><div class="row2"><label>Taksit sayısı<input id="t-adet" type="text" inputmode="numeric" value="4"></label><label>İlk taksit tarihi<input id="t-ilk" type="date" value="' + esc(iso(addDays(new Date(), 7))) + '"></label></div><label>Aralık<select id="t-aralik"><option value="aylik">Aylık</option><option value="14">İki haftada bir</option><option value="7">Haftalık</option></select></label><p class="muted">Ödemeler en eski taksitten başlayarak sırayla düşer. Önceki ödemeler de sayılır. Eski taksit planı silinir.</p><div class="row"><button class="btn primary" data-act="taksit-kaydet">Oluştur</button><button class="btn" data-act="kapat">Vazgeç</button></div>';
+    } else if (m.tur === "dokum") {
+      body = dokumHtml(client());
     } else if (m.tur === "yedek-al") {
       body = "<h2>Şifreli yedek</h2><p class='muted'>Yedek, parolayla AES-256 ile şifrelenir. Parolayı unutursan veri geri getirilemez. Çıkan metni ya da dosyayı iCloud Drive'a kaydet.</p>" +
         (m.sonuc ? '<textarea id="m-out" rows="5" readonly>' + esc(m.sonuc) + '</textarea><div class="row"><button class="btn primary" data-act="kopyala">Kopyala</button><a class="btn" id="m-dl" download="danisan-yedek.json" href="' + esc(m.url || "#") + '">Dosya olarak indir</a><button class="btn" data-act="kapat">Kapat</button></div>' :
@@ -809,19 +1096,26 @@ textarea.note { width: 100%; min-height: 330px; border: 1px solid var(--line); b
     el.className = "msg dyn " + (hata ? "err" : "ok"); el.textContent = text;
   }
   function paint(parts) {
+    if (state.kilit) { $("app").innerHTML = renderLock(); return; }
     parts = parts || ["list", "main", "side", "modal"];
     if (!$("app").firstChild) $("app").innerHTML = '<nav class="nav" id="list"></nav><div class="wrap" id="wrap"></div><div id="modal"></div>';
-    var wrap = $("wrap");
-    if (wrap.getAttribute("data-view") !== state.gorunum) {
-      wrap.setAttribute("data-view", state.gorunum);
-      wrap.innerHTML = state.gorunum === "takvim" ? '<div id="cal"></div>' : '<div id="head"></div><div class="cols"><section class="tl" id="tl"></section><section class="main" id="main"></section><aside class="side" id="side"></aside></div>';
+    if (!client()) state.sekme = "seans";
+    var wrap = $("wrap"), view = state.gorunum === "takvim" ? "takvim" : "danisan:" + state.sekme;
+    if (wrap.getAttribute("data-view") !== view) {
+      wrap.setAttribute("data-view", view);
+      wrap.innerHTML = view === "takvim" ? '<div id="cal"></div>' : (view === "danisan:hesap" ? '<div id="head"></div><div id="hesap"></div>' : '<div id="head"></div><div class="cols"><section class="tl" id="tl"></section><section class="main" id="main"></section><aside class="side" id="side"></aside></div>');
       parts = ["list", "main", "side", "modal"];
     }
     if (parts.indexOf("list") >= 0) $("list").innerHTML = renderList();
     if (state.gorunum === "takvim") { if (parts.indexOf("main") >= 0) $("cal").innerHTML = renderCal(); }
     else {
-      if (parts.indexOf("main") >= 0) { $("head").innerHTML = renderHead(); $("tl").innerHTML = renderTl(); $("main").innerHTML = renderMain(); }
-      if (parts.indexOf("side") >= 0) $("side").innerHTML = renderSide();
+      var c = client();
+      if (parts.indexOf("main") >= 0) {
+        $("head").innerHTML = renderHead();
+        if (state.sekme === "hesap" && c) $("hesap").innerHTML = renderHesap(c);
+        else if ($("tl")) { $("tl").innerHTML = c ? renderTl() : ""; $("main").innerHTML = c ? renderMain() : ""; }
+      }
+      if (parts.indexOf("side") >= 0 && $("side")) $("side").innerHTML = c ? renderSide() : "";
     }
     if (parts.indexOf("modal") >= 0) $("modal").innerHTML = renderModal();
   }
@@ -833,16 +1127,36 @@ textarea.note { width: 100%; min-height: 330px; border: 1px solid var(--line); b
   }
   function cand(id) { return state.taslak.adaylar.filter(function (a) { return a.id === +id; })[0]; }
 
+  function yeniR(tarih, saat) {
+    var c = client(), ok = c && !c.arsiv;
+    return { id: "r" + Date.now(), clientId: ok ? c.id : null, tur: ok ? "seans" : "on", on: ok ? undefined : {}, tarih: tarih, saat: saat, sure: 50, not: "", durum: "planli" };
+  }
+  function onDeger(id, anahtar, r) { var el = $(id); return el ? el.value.trim() : ((r.on && r.on[anahtar]) || ""); }
+  function randevuFormdan(r) {
+    var kid = $("r-kid").value;
+    r.tarih = $("r-tarih").value; r.saat = $("r-saat").value; r.sure = +$("r-sure").value; r.durum = $("r-durum").value; r.not = $("r-not").value.trim();
+    if (kid === "__on") { r.tur = "on"; r.clientId = null; r.on = { ad: onDeger("r-on-ad", "ad", r), tel: onDeger("r-on-tel", "tel", r), neden: onDeger("r-on-neden", "neden", r) }; }
+    else { r.clientId = kid; if (r.tur !== "on") r.tur = "seans"; }
+  }
+  function addMonths(d, k) { var x = new Date(d.getFullYear(), d.getMonth() + k, 1), gun = Math.min(d.getDate(), new Date(x.getFullYear(), x.getMonth() + 1, 0).getDate()); x.setDate(gun); return x; }
+  function sonrakiSec(haric) {
+    var l = state.clients.filter(function (c) { return c.id !== haric && (state.arsivGoster ? !!c.arsiv : !c.arsiv); });
+    var f = l[0] || state.clients.filter(function (c) { return c.id !== haric; })[0];
+    state.secili = f ? f.id : null; state.taslak = emptyTaslak();
+  }
+  function kilitMsg(t, h) { var c = document.querySelector(".lockcard"); if (!c) return; var el = c.querySelector(".msg.dyn"); if (!el) { el = document.createElement("p"); c.appendChild(el); } el.className = "msg dyn " + (h ? "err" : "ok"); el.textContent = t; }
+
   var ACTS = {
     gorunum: function (d) { state.gorunum = d.id; if (d.id === "takvim" && !state.hafta) state.hafta = iso(mondayOf(new Date())); paint(["list", "main", "side"]); },
     hafta: function (d) { var n = +d.id; state.hafta = n === 0 ? iso(mondayOf(new Date())) : iso(addDays(parseIso(state.hafta || iso(mondayOf(new Date()))), 7 * n)); paint(["main"]); },
-    "yeni-randevu": function () { var t = iso(new Date()); state.modal = { tur: "randevu", yeni: true, r: { id: "r" + Date.now(), clientId: state.secili, tarih: t, saat: "10:00", sure: 50, not: "", durum: "planli" } }; paint(["modal"]); },
-    slot: function (d) { var p = d.id.split("|"); state.modal = { tur: "randevu", yeni: true, r: { id: "r" + Date.now(), clientId: state.secili, tarih: p[0], saat: p[1], sure: 50, not: "", durum: "planli" } }; paint(["modal"]); },
+    "yeni-randevu": function () { var t = iso(new Date()); state.modal = { tur: "randevu", yeni: true, r: yeniR(t, "10:00") }; paint(["modal"]); },
+    slot: function (d) { var p = d.id.split("|"); state.modal = { tur: "randevu", yeni: true, r: yeniR(p[0], p[1]) }; paint(["modal"]); },
     randevu: function (d) { var r = state.randevular.filter(function (x) { return x.id === d.id; })[0]; if (!r) return; state.modal = { tur: "randevu", yeni: false, r: JSON.parse(JSON.stringify(r)) }; paint(["modal"]); },
     "randevu-kaydet": function (d, e, atla) {
       var m = state.modal, r = m.r, eski = m.yeni ? null : state.randevular.filter(function (x) { return x.id === r.id; })[0];
-      r.clientId = $("r-kid").value; r.tarih = $("r-tarih").value; r.saat = $("r-saat").value; r.sure = +$("r-sure").value; r.durum = $("r-durum").value; r.not = $("r-not").value.trim();
+      randevuFormdan(r);
       if (!r.tarih || !r.saat) { modalMsg("Gün ve saat gerekli.", true); return; }
+      if (r.tur === "on" && !r.clientId && !(r.on && r.on.ad)) { modalMsg("Ön görüşme için ad soyad gerekli.", true); return; }
       var liste = [];
       if (m.yeni) {
         var n = +($("r-tekrar") ? $("r-tekrar").value : 1), seri = n > 1 ? "s" + Date.now() : null;
@@ -853,7 +1167,7 @@ textarea.note { width: 100%; min-height: 330px; border: 1px solid var(--line); b
       var cak = liste.filter(function (x) { return x.durum !== "iptal" && conflict(x); });
       if (cak.length && !m.cakisma && !atla) {
         m.cakisma = true; paint(["modal"]);
-        modalMsg(cak.length === 1 ? "Çakışma var: " + conflict(cak[0]).clientId + " " + conflict(cak[0]).saat + ". İstersen yine de kaydet." : cak.length + " randevu başka randevuyla çakışıyor. Yine de kaydedebilir ya da çakışanları atlayabilirsin.", true); return;
+        modalMsg(cak.length === 1 ? "Çakışma var: " + apptTitle(conflict(cak[0])) + " " + conflict(cak[0]).saat + ". İstersen yine de kaydet." : cak.length + " randevu başka randevuyla çakışıyor. Yine de kaydedebilir ya da çakışanları atlayabilirsin.", true); return;
       }
       if (atla) liste = liste.filter(function (x) { return cak.indexOf(x) < 0; });
       if (m.yeni) { liste.forEach(function (x) { state.randevular.push(x); }); }
@@ -880,8 +1194,132 @@ textarea.note { width: 100%; min-height: 330px; border: 1px solid var(--line); b
       var kod = $("m-kod").value.trim(), yas = $("m-yas").value.trim(), neden = $("m-neden").value.trim();
       if (!kod) return;
       if (state.clients.some(function (c) { return c.kod === kod; })) { modalMsg("Bu kod zaten var.", true); return; }
-      state.clients.push({ id: kod, kod: kod, yas: yas || "?", neden: neden || "Belirtilmedi", seanslar: [] });
-      state.secili = kod; state.modal = null; state.taslak = { metin: "", adaylar: [], sayac: 0, mesaj: "" }; persist(); paint();
+      var uc = tutarOku($("m-ucret").value), yc = { id: kod, kod: kod, yas: yas || "?", neden: neden || "Belirtilmedi", seanslar: [], arsiv: null };
+      if (uc > 0) hesapOf(yc).ucret = uc;
+      state.clients.push(yc);
+      state.secili = kod; state.arsivGoster = false; state.sekme = "seans"; state.modal = null; state.taslak = emptyTaslak(); persist(); paint();
+    },
+    sekme: function (d) { state.sekme = d.id; paint(["main", "side"]); },
+    "arsiv-goster": function () { state.arsivGoster = !state.arsivGoster; var c = client(); if (!c || !!c.arsiv !== state.arsivGoster) { var l = state.clients.filter(function (x) { return !!x.arsiv === state.arsivGoster; }); if (l[0]) { state.secili = l[0].id; state.taslak = emptyTaslak(); } } paint(["list", "main", "side"]); },
+    arsivle: function () { state.modal = { tur: "arsivle" }; paint(["modal"]); },
+    "arsivle-yap": function () {
+      var c = client(), iptal = $("a-iptal");
+      c.arsiv = { tarih: iso(new Date()), neden: $("a-neden").value };
+      if (iptal && iptal.checked) state.randevular.forEach(function (x) { if (x.clientId === c.id && x.durum === "planli" && x.tarih >= iso(new Date())) x.durum = "iptal"; });
+      state.modal = null; if (!state.arsivGoster) sonrakiSec(c.id); persist(); paint();
+    },
+    "arsivden-cikar": function () { var c = client(); c.arsiv = null; state.arsivGoster = false; state.secili = c.id; persist(); paint(); },
+    sil: function () { state.modal = { tur: "sil" }; paint(["modal"]); },
+    "sil-yap": function () {
+      var c = client(); if ($("s-kod").value.trim() !== c.kod) { modalMsg("Kod eşleşmiyor. Kalıcı silmek için " + c.kod + " yaz.", true); return; }
+      state.clients = state.clients.filter(function (x) { return x.id !== c.id; });
+      state.randevular = state.randevular.filter(function (x) { return x.clientId !== c.id; });
+      state.modal = null; sonrakiSec(c.id); persist(); paint();
+    },
+    "demo-sil": function () { state.modal = { tur: "demo-sil" }; paint(["modal"]); },
+    "demo-sil-yap": function () { state.clients = []; state.randevular = []; state.demo = false; state.secili = null; state.taslak = emptyTaslak(); state.modal = null; persist(); paint(); },
+    "on-donustur": function () {
+      var m = state.modal, r = m.r; randevuFormdan(r);
+      if (!(r.on && r.on.ad)) { modalMsg("Ad soyad gerekli.", true); return; }
+      var n = 0; state.clients.forEach(function (c) { n = Math.max(n, parseInt(c.kod.replace(/\D/g, ""), 10) || 0); });
+      var kod = "K-" + String(n + 1).padStart(4, "0");
+      state.clients.push({ id: kod, kod: kod, yas: "?", neden: r.on.neden || "Ön görüşme", seanslar: [], arsiv: null });
+      r.clientId = kod;
+      var i = state.randevular.findIndex(function (x) { return x.id === r.id; }); if (i >= 0) state.randevular[i] = r;
+      state.secili = kod; state.gorunum = "danisan"; state.sekme = "seans"; state.arsivGoster = false; state.taslak = emptyTaslak(); state.modal = null; persist(); paint();
+    },
+    // --- hesap
+    "hesap-plan": function () { state.modal = { tur: "hesap-plan" }; paint(["modal"]); },
+    "hesap-plan-kaydet": function () {
+      var h = hesapOf(client()), tur = $("h-tur").value, uc = tutarOku($("h-ucret").value), pt = tutarOku($("h-ptutar").value), ps = parseInt($("h-pseans").value, 10), ind = tutarOku($("h-indirim").value);
+      if (tur === "paket" && !(pt > 0)) { modalMsg("Paket tutarını yaz.", true); return; }
+      if (tur === "seans" && $("h-ucret").value.trim() && !(uc >= 0)) { modalMsg("Seans ücreti okunamadı.", true); return; }
+      h.tur = tur; h.ucret = uc > 0 ? uc : 0; h.gelmediUcretli = $("h-gelmedi").checked; h.paketTutar = pt > 0 ? pt : 0; h.paketSeans = ps > 0 ? ps : 0; h.indirim = ind > 0 ? ind : 0;
+      state.modal = null; persist(); paint(["main", "modal"]);
+    },
+    "odeme-al": function () {
+      var o = hesapOzet(client()), sk = o.sonraki ? o.sonraki.tutar - o.sonraki.odenen : o.kalan;
+      state.sekme = "hesap"; state.modal = { tur: "odeme", tutar: sk > 0 ? String(Math.round(sk * 100) / 100).replace(".", ",") : "" }; paint(["main", "side", "modal"]);
+    },
+    "odeme-kaydet": function () {
+      var t = tutarOku($("o-tutar").value); if (!(t > 0)) { modalMsg("Tutarı yaz.", true); return; }
+      if (!$("o-tarih").value) { modalMsg("Tarih gerekli.", true); return; }
+      hesapOf(client()).odemeler.push({ id: "o" + Date.now(), tarih: $("o-tarih").value, tutar: t, yontem: $("o-yontem").value, not: $("o-not").value.trim() });
+      state.modal = null; persist(); paint(["main", "modal"]);
+    },
+    "odeme-sil": function (d) {
+      if (state.silOdeme !== d.id) { state.silOdeme = d.id; paint(["main"]); return; }
+      var h = hesapOf(client()); h.odemeler = h.odemeler.filter(function (x) { return x.id !== d.id; }); state.silOdeme = null; persist(); paint(["main"]);
+    },
+    "taksit-modal": function () { var o = hesapOzet(client()); state.modal = { tur: "taksit", toplam: o.toplam > 0 ? String(o.toplam).replace(".", ",") : "" }; paint(["modal"]); },
+    "taksit-kaydet": function () {
+      var T = tutarOku($("t-toplam").value), n = parseInt($("t-adet").value, 10), ilk = $("t-ilk").value, ar = $("t-aralik").value;
+      if (!(T > 0) || !(n >= 1 && n <= 36) || !ilk) { modalMsg("Toplam tutar, taksit sayısı (1-36) ve ilk tarih gerekli.", true); return; }
+      var baz = Math.floor(T / n * 100) / 100, liste = [], d0 = parseIso(ilk);
+      for (var i = 0; i < n; i++) liste.push({ id: "t" + Date.now() + "_" + i, tarih: iso(ar === "aylik" ? addMonths(d0, i) : addDays(d0, i * +ar)), tutar: i === n - 1 ? Math.round((T - baz * (n - 1)) * 100) / 100 : baz });
+      hesapOf(client()).taksitler = liste; state.modal = null; persist(); paint(["main", "modal"]);
+    },
+    "taksit-sil": function () { if (!state.silTaksit) { state.silTaksit = true; paint(["main"]); return; } hesapOf(client()).taksitler = []; state.silTaksit = false; persist(); paint(["main"]); },
+    dokum: function () { state.modal = { tur: "dokum" }; paint(["modal"]); },
+    "dokum-yazdir": function () { try { window.print(); } catch (e) { modalMsg("Yazdırma bu ortamda açılmadı. Metni kopyala.", true); } },
+    "dokum-kopyala": async function () { try { await navigator.clipboard.writeText(dokumMetin(client())); modalMsg("Kopyalandı.", false); } catch (e) { modalMsg("Kopyalanamadı.", true); } },
+    // --- güvenlik / kilit
+    guvenlik: function () { state.modal = { tur: "guvenlik" }; paint(["modal"]); },
+    kilitle: function () { kilitle(); },
+    "sifre-modal": function () { state.modal = { tur: "sifre" }; paint(["modal"]); },
+    "sifre-kaydet": async function () {
+      var a = $("s-eski").value, b = $("s-yeni").value, b2 = $("s-yeni2").value;
+      if (b !== b2) { modalMsg("Yeni parolalar aynı değil.", true); return; }
+      try { header = await ST.sifreDegistir(header, sess, a, b); localStorage.setItem(KEY_H, JSON.stringify(header)); state.modal = null; paint(["modal"]); }
+      catch (e) { modalMsg(e.message, true); }
+    },
+    "anahtar-yeni": function () { state.modal = { tur: "anahtar-yeni" }; paint(["modal"]); },
+    "anahtar-uret": async function () {
+      try { var r = await ST.anahtarYenile(header, sess); header = r.header; localStorage.setItem(KEY_H, JSON.stringify(header)); gosterAnahtar = r.recovery; state.modal = { tur: "anahtar-yeni", rec: r.recovery }; paint(["modal"]); }
+      catch (e) { modalMsg(e.message, true); }
+    },
+    "anahtar-kopyala": async function () { try { await navigator.clipboard.writeText(gosterAnahtar); var m = state.modal; (m ? modalMsg : kilitMsg)("Kopyalandı. Güvenli bir yere yapıştır.", false); } catch (e) { var b = $("keybox"); if (b) { var rg = document.createRange(); rg.selectNodeContents(b); var se = window.getSelection(); se.removeAllRanges(); se.addRange(rg); } (state.modal ? modalMsg : kilitMsg)("Otomatik kopyalanamadı. Anahtar seçildi, sistem menüsünden Kopyala'yı seç.", true); } },
+    "anahtar-mail": function () {
+      var body = "Danışan Takip kurtarma anahtarı:\n\n" + gosterAnahtar + "\n\nParolanı unutursan: açılış ekranında Şifremi unuttum, bu anahtarı gir. Bu postayı sakla, kimseyle paylaşma.";
+      window.location.href = "mailto:?subject=" + encodeURIComponent("Danışan Takip kurtarma anahtarı") + "&body=" + encodeURIComponent(body);
+    },
+    "anahtar-paylas": async function () { try { await navigator.share({ title: "Danışan Takip kurtarma anahtarı", text: gosterAnahtar }); } catch (e) { /* vazgeçti */ } },
+    "kur-yap": async function () {
+      var p1 = $("k-p1").value, p2 = $("k-p2").value;
+      if (p1 !== p2) { kilitMsg("Parolalar aynı değil.", true); return; }
+      try {
+        var leg = legacyData(), demo = !leg && $("k-demo") && $("k-demo").checked, data;
+        var k = await ST.kur(p1);
+        if (leg) data = { clients: leg.clients, randevular: leg.randevular || [], secili: leg.secili, demo: leg.clients.every(function (c) { return ["K-0147", "K-0152", "K-0160"].indexOf(c.kod) >= 0; }) };
+        else if (demo) data = { clients: seed(), randevular: seedRandevu(), secili: null, demo: true };
+        else data = { clients: [], randevular: [], secili: null, demo: false };
+        if (!data.secili && data.clients.length) data.secili = data.clients[0].id;
+        localStorage.setItem(KEY_H, JSON.stringify(k.header)); localStorage.setItem(KEY_D, await ST.sifrele(k.session, data));
+        if (leg) localStorage.removeItem(KEY_V1);
+        sess = k.session; header = k.header; gosterAnahtar = k.recovery; state.pending = data; state.kilit = "anahtar"; paint();
+      } catch (e) { kilitMsg(e.message, true); }
+    },
+    "anahtar-devam": function () {
+      if (!$("k-onay").checked) { kilitMsg("Önce anahtarı kaydettiğini işaretle.", true); return; }
+      var d = state.pending; state.pending = null; gosterAnahtar = ""; acikla(d);
+    },
+    "giris-yap": async function () {
+      var pw = $("k-p").value; if (!pw) return;
+      try {
+        var s = await ST.ac(header, pw), t = localStorage.getItem(KEY_D), data = t ? await ST.coz(s, t) : { clients: [], randevular: [] };
+        sess = s; acikla(data);
+        if (!t) state.modal = { tur: "yedek-yukle", mesaj: "Bu cihazda kayıt bulunamadı. Yedeğin varsa yükle.", hata: true }, paint(["modal"]);
+      } catch (e) { await new Promise(function (r) { setTimeout(r, 700); }); kilitMsg(e.message, true); }
+    },
+    "giris-ekran": function () { state.kilit = "giris"; paint(); },
+    "kurtar-ekran": function () { state.kilit = "kurtar"; paint(); },
+    "kurtar-yap": async function () {
+      var rec = $("k-rec").value, p1 = $("k-p1").value, p2 = $("k-p2").value;
+      if (p1 !== p2) { kilitMsg("Parolalar aynı değil.", true); return; }
+      try {
+        var r = await ST.kurtar(header, rec, p1); header = r.header; localStorage.setItem(KEY_H, JSON.stringify(header)); sess = r.session;
+        var t = localStorage.getItem(KEY_D); acikla(t ? await ST.coz(sess, t) : { clients: [], randevular: [] });
+      } catch (e) { await new Promise(function (r2) { setTimeout(r2, 700); }); kilitMsg(e.message, true); }
     },
     kapat: function () { state.modal = null; paint(["modal"]); },
     "kapat-arka": function (d, e) { if (e.target.classList.contains("overlay")) ACTS.kapat(); },
@@ -941,7 +1379,7 @@ textarea.note { width: 100%; min-height: 330px; border: 1px solid var(--line); b
         var data = await V.open(text, pass);
         if (!data.clients || !data.clients.length) throw new Error("Yedek boş görünüyor");
         state.clients = data.clients; state.randevular = data.randevular || []; state.secili = data.clients[0].id; state.taslak = { metin: "", adaylar: [], sayac: 0, mesaj: "Yedek yüklendi." };
-        state.modal = null; persist(); paint();
+        state.demo = false; state.arsivGoster = false; state.sekme = "seans"; state.modal = null; persist(); paint();
       } catch (e) { modalMsg(e.message, true); }
     }
   };
@@ -953,25 +1391,45 @@ textarea.note { width: 100%; min-height: 330px; border: 1px solid var(--line); b
   }
   function onInput(e) {
     if (e.target.id === "ara") { state.ara = e.target.value; $("clist").innerHTML = renderList().match(/<div class="clist" id="clist">([\s\S]*?)<\/div><button class="btn primary"/)[1]; }
-    else if (e.target.id === "metin") state.taslak.metin = e.target.value;
+    else if (e.target.id === "metin") { state.taslak.metin = e.target.value; if (!PREVIEW && sess) { clearTimeout(draftT); draftT = setTimeout(persist, 1500); } }
+    else if (e.target.id === "r-ara") { var sel = $("r-kid").value; $("r-kid").innerHTML = kidOptions(sel, e.target.value); }
     else if (e.target.id === "m-ara") { state.modal.q = e.target.value; var h = renderModal(); var tmp = document.createElement("div"); tmp.innerHTML = h; $("pick").innerHTML = tmp.querySelector("#pick").innerHTML; }
   }
-  function onChange(e) { if (e.target.id === "elenen") { state.gosterElenen = e.target.checked; paint(["side"]); } }
+  function onChange(e) {
+    if (e.target.id === "elenen") { state.gosterElenen = e.target.checked; paint(["side"]); }
+    else if (e.target.id === "h-tur") { var pk = e.target.value === "paket"; $("g-paket").hidden = !pk; $("g-seans").hidden = pk; }
+    else if (e.target.id === "r-kid" && state.modal && state.modal.r) { randevuFormdan(state.modal.r); paint(["modal"]); }
+  }
+  function onKey(e) {
+    if (e.key !== "Enter" || !state.kilit) return;
+    if (e.target.id === "k-p") ACTS["giris-yap"]();
+    else if (e.target.id === "k-p2") ACTS[state.kilit === "kurtar" ? "kurtar-yap" : "kur-yap"]();
+  }
 
   function start(data) {
-    var p = (data && data.state) || loadPersisted();
-    state.clients = p && p.clients && p.clients.length ? p.clients : seed();
-    state.secili = (p && p.secili) || state.clients[0].id;
-    state.randevular = p && p.randevular ? p.randevular : (p && p.clients ? [] : seedRandevu());
-    if (!p || !p.clients) state.randevular = seedRandevu();
     document.addEventListener("click", onClick);
     document.addEventListener("input", onInput);
     document.addEventListener("change", onChange);
+    document.addEventListener("keydown", onKey);
+    if (PREVIEW) {
+      var p = (data && data.state) || null;
+      state.clients = p && p.clients && p.clients.length ? p.clients : seed();
+      state.secili = (p && p.secili) || state.clients[0].id;
+      state.randevular = p && p.randevular ? p.randevular : seedRandevu();
+      state.demo = true;
+      paint();
+      try { if (window.claude && window.claude.hot) window.claude.hot.snapshot(function () { return { state: { clients: state.clients, randevular: state.randevular, secili: state.secili } }; }); } catch (e) { /* yok */ }
+      return;
+    }
+    header = readHeader();
+    state.kilit = header ? "giris" : "kurulum";
     paint();
     try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) { /* yok */ }
-    try { if (window.claude && window.claude.hot) window.claude.hot.snapshot(function () { return { state: { clients: state.clients, randevular: state.randevular, secili: state.secili } }; }); } catch (e) { /* yok */ }
+    ["click", "keydown", "touchstart", "input"].forEach(function (ev) { document.addEventListener(ev, function () { lastAct = Date.now(); }, true); });
+    setInterval(function () { if (sess && Date.now() - lastAct > IDLE) kilitle(); }, 15000);
+    document.addEventListener("visibilitychange", function () { if (document.hidden) hiddenAt = Date.now(); else if (sess && hiddenAt && Date.now() - hiddenAt > 5 * 60 * 1000) kilitle(); });
   }
-  window.__dtApp = { state: state, ACTS: ACTS, start: start };
+  window.__dtApp = { state: state, ACTS: ACTS, start: start, flush: function () { return saveChain; }, hesapOzet: hesapOzet };
   if (window.claude && window.claude.hot && window.claude.hot.ready) window.claude.hot.ready(start);
   else start(window.claude && window.claude.hot ? window.claude.hot.data : {});
 })();
